@@ -1,0 +1,56 @@
+name: 🌙 Nightly Observable Backup
+
+on:
+  # 1. Run automatically every night at 2am
+  schedule:
+    - cron: '0 2 * * *'
+  # 2. Allow manual triggers (for testing)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🛒 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 💾 Download Notebook Code
+        env:
+          # We get these from the Repo Secrets/Variables
+          API_KEY: ${{ secrets.OBSERVABLE_API_KEY }}
+          # Format: @workspace/notebook-slug (e.g. @teams/my-analysis)
+          NOTEBOOK: ${{ vars.OBSERVABLE_NOTEBOOK_ID }}
+        run: |
+          echo "Downloading backup for: $NOTEBOOK"
+
+          # 1. Fetch the .tgz export from Observable API
+          # We use the /v1/ document export API which works for private notebooks with a key
+          curl -H "Authorization: apikey $API_KEY" \
+               "https://api.observablehq.com/d/$NOTEBOOK.tgz?v=3" \
+               --output notebook.tgz
+
+          # 2. Check if download was successful (size check)
+          if [ ! -s notebook.tgz ]; then
+            echo "Error: Download failed or file is empty. Check your API Key and Notebook ID."
+            exit 1
+          fi
+
+      - name: 📦 Unpack and Organize
+        run: |
+          # Create a folder for the notebook (clearing old versions)
+          mkdir -p current_backup
+
+          # Extract the tarball
+          tar -xzf notebook.tgz -C current_backup --strip-components=1
+
+          # Clean up the zip file
+          rm notebook.tgz
+
+      - name: 📤 Commit and Push Changes
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "🤖 Nightly Backup: ${{ vars.OBSERVABLE_NOTEBOOK_ID }}"
+          file_pattern: 'current_backup/**'
